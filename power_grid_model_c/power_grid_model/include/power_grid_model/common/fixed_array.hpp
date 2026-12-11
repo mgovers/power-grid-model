@@ -52,6 +52,11 @@ struct multiplies {
 // Like Eigen's vectorized kernels (used for these tensors before), scale the divisor by s = max(|c|, |d|) so that
 // |c + di|^2 can neither overflow nor underflow. Two reciprocals (of s and of the scaled denominator) replace the six
 // divisions of Eigen's formula; the result can differ from Eigen's and from std::complex in the last bits.
+//
+// Range: 1 / s overflows for s below about 5.6e-308 (1 / DBL_MAX), giving NaN where std::complex is finite, and
+// loses a few bits for s above about 4.5e307. That is far outside any physical value (Eigen's vectorized kernel
+// already underflowed below about 1e-154), so the reciprocals are kept: dividing by s instead is ~40-60% slower.
+// A zero divisor gives NaN, like Eigen's vectorized kernel (std::complex gives inf).
 constexpr DoubleComplex divide(DoubleComplex const& x, DoubleComplex const& y) {
     double const inv_scale = 1.0 / std::max(std::abs(y.real()), std::abs(y.imag()));
     double const c = y.real() * inv_scale;
@@ -140,6 +145,8 @@ template <class Derived, class T, int Rows, int Cols> class ArrayOperations {
     constexpr T const& operator[](Idx i) const { return (*this)(i); }
 
     template <class A> constexpr Derived& assign(A const& value) {
+        // Same shape only: Array{value} would otherwise turn a vector into a diagonal tensor (Eigen rejects it too).
+        static_assert(A::RowsAtCompileTime == Rows && A::ColsAtCompileTime == Cols, "assignment of a different shape");
         // Evaluate before writing, including overlapping strided views.
         Array<T, Rows, Cols> const copy{value};
         for (int i = 0; i != size(); ++i) {
@@ -147,13 +154,22 @@ template <class Derived, class T, int Rows, int Cols> class ArrayOperations {
         }
         return derived();
     }
-    // Compound assignment. A scalar or an owning array cannot partially overlap this array, so it is applied in place,
-    // element by element, without the temporaries of assign(). Views may overlap and take the safe path.
+    // Compound assignment. A scalar (copied first) or an owning array cannot partially overlap this array, so it is
+    // applied in place, element by element, without the temporaries of assign(). Views may overlap and take the safe
+    // path.
     template <class A, class F> constexpr Derived& update(A const& value, F f) {
-        if constexpr (is_owning_array_v<A> || !array_like<A>) {
+        if constexpr (!array_like<A>) {
+            A const scalar = value; // a copy: the scalar may be a coefficient of this array, as in v /= v(0)
             for (int c = 0; c != Cols; ++c) {
                 for (int r = 0; r != Rows; ++r) {
-                    (*this)(r, c) = f((*this)(r, c), coefficient(value, r, c));
+                    (*this)(r, c) = f((*this)(r, c), scalar);
+                }
+            }
+            return derived();
+        } else if constexpr (is_owning_array_v<A>) {
+            for (int c = 0; c != Cols; ++c) {
+                for (int r = 0; r != Rows; ++r) {
+                    (*this)(r, c) = f((*this)(r, c), value(r, c));
                 }
             }
             return derived();
@@ -312,7 +328,11 @@ template <class T, int Rows, int Cols> class Array : public ArrayOperations<Arra
             }
         }
     }
-    template <array_like A> constexpr Array& operator=(A const& other) { return this->assign(other); }
+    template <array_like A>
+        requires(A::RowsAtCompileTime == Rows && A::ColsAtCompileTime == Cols)
+    constexpr Array& operator=(A const& other) {
+        return this->assign(other);
+    }
     constexpr T& coefficient(Idx r, Idx c) { return values_[c * Rows + r]; }
     constexpr T const& coefficient(Idx r, Idx c) const { return values_[c * Rows + r]; }
     constexpr T* data() { return values_.data(); }
@@ -332,7 +352,11 @@ class ArrayView : public ArrayOperations<ArrayView<T, Rows, Cols, Stride>, T, Ro
     explicit constexpr ArrayView(T* data) : data_{data} {}
     constexpr ArrayView(ArrayView const&) = default;
     constexpr ArrayView& operator=(ArrayView const& other) { return this->assign(other); }
-    template <array_like A> constexpr ArrayView& operator=(A const& other) { return this->assign(other); }
+    template <array_like A>
+        requires(A::RowsAtCompileTime == Rows && A::ColsAtCompileTime == Cols)
+    constexpr ArrayView& operator=(A const& other) {
+        return this->assign(other);
+    }
     constexpr ArrayView& operator=(T const& value) {
         this->setConstant(value);
         return *this;
