@@ -38,8 +38,8 @@ concept custom_array = array_like<A> && requires { typename A::custom_array_tag;
 // inlining, so a 3x3 tensor-vector dot was "too costly to inline" and every tensor kernel in the sparse LU loops became
 // an out-of-line call. Infinity recovery is not needed here.
 // Where FMA is available (e.g. arm64), the compiler may contract ac - bd into a fused multiply-add (< 1 ulp change).
-constexpr DoubleComplex multiply(DoubleComplex const& a, DoubleComplex const& b) {
-    return {(a.real() * b.real()) - (a.imag() * b.imag()), (a.real() * b.imag()) + (a.imag() * b.real())};
+constexpr DoubleComplex multiply(DoubleComplex const& x, DoubleComplex const& y) {
+    return {(x.real() * y.real()) - (x.imag() * y.imag()), (x.real() * y.imag()) + (x.imag() * y.real())};
 }
 template <class A, class B> constexpr auto multiply(A const& a, B const& b) { return a * b; }
 struct multiplies {
@@ -52,12 +52,12 @@ struct multiplies {
 // Like Eigen's vectorized kernels (used for these tensors before), scale the divisor by s = max(|c|, |d|) so that
 // |c + di|^2 can neither overflow nor underflow. Two reciprocals (of s and of the scaled denominator) replace the six
 // divisions of Eigen's formula; the result can differ from Eigen's and from std::complex in the last bits.
-constexpr DoubleComplex divide(DoubleComplex const& a, DoubleComplex const& b) {
-    double const inv_scale = 1.0 / std::max(std::abs(b.real()), std::abs(b.imag()));
-    double const c = b.real() * inv_scale;
-    double const d = b.imag() * inv_scale;
+constexpr DoubleComplex divide(DoubleComplex const& x, DoubleComplex const& y) {
+    double const inv_scale = 1.0 / std::max(std::abs(y.real()), std::abs(y.imag()));
+    double const c = y.real() * inv_scale;
+    double const d = y.imag() * inv_scale;
     double const factor = inv_scale / ((c * c) + (d * d));
-    return {((a.real() * c) + (a.imag() * d)) * factor, ((a.imag() * c) - (a.real() * d)) * factor};
+    return {((x.real() * c) + (x.imag() * d)) * factor, ((x.imag() * c) - (x.real() * d)) * factor};
 }
 template <class A, class B> constexpr auto divide(A const& a, B const& b) { return a / b; }
 struct divides {
@@ -65,21 +65,26 @@ struct divides {
 };
 
 template <class T, int Rows, int Cols> class Array;
+// tag of the Array constructor from all coefficients in storage (column-major) order
+struct column_major_t {
+    explicit column_major_t() = default;
+};
+inline constexpr column_major_t column_major{};
 template <class T, int Rows, int Cols, int Stride> class ArrayView;
 
 // Owning arrays have their own storage: they never partially overlap another array.
 template <class A> constexpr bool is_owning_array_v = false;
 template <class T, int Rows, int Cols> constexpr bool is_owning_array_v<Array<T, Rows, Cols>> = true;
 
+// The result is initialised in one go from the unrolled coefficients (column-major, like the storage), so the
+// compiler can keep them in registers instead of storing them one by one into a temporary and copying that.
 template <array_like A, class F> constexpr auto transform(A const& a, F f) {
     using T = std::remove_cvref_t<decltype(f(a(0, 0)))>;
-    Array<T, A::RowsAtCompileTime, A::ColsAtCompileTime> result;
-    for (int c = 0; c != A::ColsAtCompileTime; ++c) {
-        for (int r = 0; r != A::RowsAtCompileTime; ++r) {
-            result(r, c) = f(a(r, c));
-        }
-    }
-    return result;
+    constexpr int rows = A::RowsAtCompileTime;
+    constexpr int cols = A::ColsAtCompileTime;
+    return [&]<std::size_t... i>(std::index_sequence<i...>) {
+        return Array<T, rows, cols>{column_major, std::array<T, rows * cols>{f(a(int(i % rows), int(i / rows)))...}};
+    }(std::make_index_sequence<rows * cols>{});
 }
 
 template <class A> constexpr decltype(auto) coefficient(A const& a, int r, int c) {
@@ -251,13 +256,17 @@ template <class T, int Rows, int Cols> class Array : public ArrayOperations<Arra
   public:
     constexpr Array() = default;
     static constexpr Array Zero() { return {}; }
-    explicit constexpr Array(T const& value) {
+    // tagged, so that a braced list such as Tensor{{x, y, z}} can never select it (that is the diagonal constructor)
+    constexpr Array(column_major_t /* tag */, std::array<T, Rows * Cols> const& values) : values_{values} {}
+    // a complex 3-phase vector from one value: the symmetric phasor (value, value * a^2, value * a)
+    explicit constexpr Array(T const& value)
+        requires(Rows == 3 && Cols == 1 && std::same_as<T, DoubleComplex>)
+        : values_{value, value * a2, value * a} {}
+    explicit constexpr Array(T const& value)
+        requires(!(Rows == 3 && Cols == 1 && std::same_as<T, DoubleComplex>))
+    {
         if constexpr (Cols == 1) {
             this->setConstant(value);
-            if constexpr (Rows == 3 && std::same_as<T, DoubleComplex>) {
-                (*this)(1) *= a2;
-                (*this)(2) *= a;
-            }
         } else {
             for (int i = 0; i != Rows; ++i) {
                 (*this)(i, i) = value;
