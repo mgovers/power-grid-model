@@ -47,12 +47,8 @@ inline void perturb_pivot_if_needed(double perturb_threshold, Scalar& value, dou
     }
 }
 
-// result -= lhs * rhs, i.e. result -= dot(lhs, rhs), for scalars and for blocks.
-// For blocks, each column of the product is accumulated as the sum over k of lhs.col(k) * rhs(k, col): the same
-// multiplications and additions, in the same order, as Eigen's coefficient-based product for small blocks. That product
-// accumulates through the generic Eigen::internal::pmadd, which for std::complex<double> without FMA (the x86-64
-// baseline) is only declared `inline`, and MSVC keeps it out of line: a function call per complex multiply-add in the
-// hot loops of this solver. The column-wise form only uses Eigen's force-inlined packet multiply and add.
+// result -= dot(lhs, rhs). Blocks are summed per column (same order as Eigen's lazy product), avoiding Eigen's
+// generic pmadd, which MSVC does not inline for std::complex<double>.
 template <class Result, class LHS, class RHS> inline void subtract_dot(Result& result, LHS const& lhs, RHS const& rhs) {
     if constexpr (scalar_value<Result>) {
         result -= dot(lhs, rhs);
