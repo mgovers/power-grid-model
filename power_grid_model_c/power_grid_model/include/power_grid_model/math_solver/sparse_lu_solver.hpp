@@ -50,10 +50,12 @@ inline void perturb_pivot_if_needed(double perturb_threshold, Scalar& value, dou
 
 // result -= dot(lhs, rhs). Avoids Eigen's generic pmadd, which MSVC does not inline, in block products.
 template <class Result, class LHS, class RHS> inline void subtract_dot(Result& result, LHS const& lhs, RHS const& rhs) {
-    if constexpr (scalar_value<Result>) {
+    // Custom three-phase arrays already have an inlined dot.
+    if constexpr (scalar_value<Result> || three_phase_tensor::custom_array<LHS> ||
+                  three_phase_tensor::custom_array<RHS>) {
         result -= dot(lhs, rhs);
     } else {
-        using Scalar = typename Result::Scalar;
+        using Scalar = Result::Scalar;
         constexpr Idx rows = Result::RowsAtCompileTime;
         constexpr Idx cols = Result::ColsAtCompileTime;
         constexpr Idx inner = LHS::ColsAtCompileTime;
