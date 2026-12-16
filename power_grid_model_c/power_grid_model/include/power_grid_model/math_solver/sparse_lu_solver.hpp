@@ -65,6 +65,19 @@ template <class Result, class LHS, class RHS> inline void subtract_dot(Result& r
                     product_col += lhs.col(k) * rhs(k, col);
                 }
                 result.col(col) -= product_col;
+            } else if constexpr (rows == 2) {
+                // 2 rows: real and imaginary parts of the column as packed pairs
+                Eigen::Array2d real = Eigen::Array2d::Zero();
+                Eigen::Array2d imag = Eigen::Array2d::Zero();
+                for (Idx const k : IdxRange{inner}) {
+                    Eigen::Array2d const a_real = lhs.col(k).real();
+                    Eigen::Array2d const a_imag = lhs.col(k).imag();
+                    Scalar const& b = rhs(k, col);
+                    real += a_real * b.real() - a_imag * b.imag();
+                    imag += a_real * b.imag() + a_imag * b.real();
+                }
+                result.col(col).real() -= real;
+                result.col(col).imag() -= imag;
             } else {
                 // sum per coefficient in real arithmetic: GCC stalls on reloading complex scalars it stored in halves
                 for (Idx const row : IdxRange{rows}) {
