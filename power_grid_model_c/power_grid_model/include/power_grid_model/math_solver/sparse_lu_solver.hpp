@@ -49,8 +49,10 @@ inline void perturb_pivot_if_needed(double perturb_threshold, Scalar& value, dou
 }
 
 // result -= dot(lhs, rhs). Avoids Eigen's generic pmadd, which MSVC does not inline, in block products.
+// Custom three-phase arrays already have an inlined dot.
 template <class Result, class LHS, class RHS> inline void subtract_dot(Result& result, LHS const& lhs, RHS const& rhs) {
-    if constexpr (scalar_value<Result>) {
+    if constexpr (scalar_value<Result> || three_phase_tensor::custom_array<LHS> ||
+                  three_phase_tensor::custom_array<RHS>) {
         result -= dot(lhs, rhs);
     } else {
         using Scalar = typename Result::Scalar;
@@ -618,9 +620,9 @@ template <class Tensor, class RHSVector, class XVector> class SparseLUSolver {
         auto const& rhs = rhs_.value();
         auto const& residual = residual_.value();
         auto const& dx = dx_.value();
-        using RealBlock = std::conditional_t<three_phase_tensor::custom_array<Tensor>,
-                                             three_phase_tensor::Array<double, block_size, 1>,
-                                             Eigen::Array<double, block_size, 1>>;
+        using RealBlock =
+            std::conditional_t<three_phase_tensor::custom_array<Tensor>,
+                               three_phase_tensor::Array<double, block_size, 1>, Eigen::Array<double, block_size, 1>>;
         using RealValueType = std::conditional_t<is_block, RealBlock, double>;
         std::vector<RealValueType> all_denominators(size_);
         double max_denominator{};
