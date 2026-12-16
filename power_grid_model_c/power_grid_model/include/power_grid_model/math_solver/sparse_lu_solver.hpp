@@ -47,19 +47,35 @@ inline void perturb_pivot_if_needed(double perturb_threshold, Scalar& value, dou
     }
 }
 
-// result -= dot(lhs, rhs). Blocks are summed per column (same order as Eigen's lazy product), avoiding Eigen's
-// generic pmadd, which MSVC does not inline for std::complex<double>.
+// result -= dot(lhs, rhs). Avoids Eigen's generic pmadd, which MSVC does not inline, in block products.
 template <class Result, class LHS, class RHS> inline void subtract_dot(Result& result, LHS const& lhs, RHS const& rhs) {
     if constexpr (scalar_value<Result>) {
         result -= dot(lhs, rhs);
     } else {
+        using Scalar = typename Result::Scalar;
         static_assert(static_cast<Idx>(LHS::ColsAtCompileTime) == static_cast<Idx>(RHS::RowsAtCompileTime));
         for (Idx col = 0; col != Result::ColsAtCompileTime; ++col) {
-            auto product_col = (lhs.col(0) * rhs(0, col)).eval();
-            for (Idx k = 1; k != LHS::ColsAtCompileTime; ++k) {
-                product_col += lhs.col(k) * rhs(k, col);
+            if constexpr (std::floating_point<Scalar>) {
+                // sum per column
+                auto product_col = (lhs.col(0) * rhs(0, col)).eval();
+                for (Idx k = 1; k != LHS::ColsAtCompileTime; ++k) {
+                    product_col += lhs.col(k) * rhs(k, col);
+                }
+                result.col(col) -= product_col;
+            } else {
+                // sum per coefficient in real arithmetic: GCC stalls on reloading complex scalars it stored in halves
+                for (Idx row = 0; row != Result::RowsAtCompileTime; ++row) {
+                    double real{};
+                    double imag{};
+                    for (Idx k = 0; k != LHS::ColsAtCompileTime; ++k) {
+                        Scalar const& a = lhs(row, k);
+                        Scalar const& b = rhs(k, col);
+                        real += a.real() * b.real() - a.imag() * b.imag();
+                        imag += a.real() * b.imag() + a.imag() * b.real();
+                    }
+                    result(row, col) -= Scalar{real, imag};
+                }
             }
-            result.col(col) -= product_col;
         }
     }
 }
