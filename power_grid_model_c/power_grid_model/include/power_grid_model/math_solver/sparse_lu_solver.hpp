@@ -55,11 +55,9 @@ template <class Result, class LHS, class RHS> inline void subtract_dot(Result& r
     } else {
         static_assert(static_cast<Idx>(LHS::ColsAtCompileTime) == static_cast<Idx>(RHS::RowsAtCompileTime));
         for (Idx col = 0; col != Result::ColsAtCompileTime; ++col) {
-            auto product_col = (lhs.col(0) * rhs(0, col)).eval();
-            for (Idx k = 1; k != LHS::ColsAtCompileTime; ++k) {
-                product_col += lhs.col(k) * rhs(k, col);
+            for (Idx k = 0; k != LHS::ColsAtCompileTime; ++k) {
+                result.col(col) -= lhs.col(k) * rhs(k, col);
             }
-            result.col(col) -= product_col;
         }
     }
 }
