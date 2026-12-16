@@ -63,17 +63,15 @@ template <class Result, class LHS, class RHS> inline void subtract_dot(Result& r
                 }
                 result.col(col) -= product_col;
             } else {
-                // sum per coefficient in real arithmetic: GCC stalls on reloading complex scalars it stored in halves
-                for (Idx row = 0; row != Result::RowsAtCompileTime; ++row) {
-                    double real{};
-                    double imag{};
-                    for (Idx k = 0; k != LHS::ColsAtCompileTime; ++k) {
+                // in real arithmetic: GCC stalls on reloading complex scalars it stored in halves
+                for (Idx k = 0; k != LHS::ColsAtCompileTime; ++k) {
+                    double const b_real = rhs(k, col).real();
+                    double const b_imag = rhs(k, col).imag();
+                    for (Idx row = 0; row != Result::RowsAtCompileTime; ++row) {
                         Scalar const& a = lhs(row, k);
-                        Scalar const& b = rhs(k, col);
-                        real += a.real() * b.real() - a.imag() * b.imag();
-                        imag += a.real() * b.imag() + a.imag() * b.real();
+                        result(row, col) -=
+                            Scalar{a.real() * b_real - a.imag() * b_imag, a.real() * b_imag + a.imag() * b_real};
                     }
-                    result(row, col) -= Scalar{real, imag};
                 }
             }
         }
