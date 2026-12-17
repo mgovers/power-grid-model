@@ -74,10 +74,10 @@ template <class Result, class LHS, class RHS> inline void subtract_dot(Result& r
                     double real{};
                     double imag{};
                     for (Idx const k : IdxRange{inner}) {
-                        Scalar const& a = lhs(row, k);
-                        Scalar const& b = rhs(k, col);
-                        real += a.real() * b.real() - a.imag() * b.imag();
-                        imag += a.real() * b.imag() + a.imag() * b.real();
+                        Scalar const& x = lhs(row, k);
+                        Scalar const& y = rhs(k, col);
+                        real += x.real() * y.real() - x.imag() * y.imag();
+                        imag += x.real() * y.imag() + x.imag() * y.real();
                     }
                     result(row, col) -= Scalar{real, imag};
                 }
