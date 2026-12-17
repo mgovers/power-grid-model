@@ -234,16 +234,16 @@ template <rk2_tensor Matrix> class DenseLUFactor {
                 matrix(r, pivot) = three_phase_tensor::divide(matrix(r, pivot), pivot_value);
             }
             // rank-1 update on whole columns: the rows up to the pivot have a zero multiplier.
-            // Fixed-size, so that it vectorises without loop versioning, and the multipliers stay in registers.
+            // Fixed trip count and local multipliers: a plain loop that vectorises without loop versioning.
             Column<size> multiplier; // NOLINT(cppcoreguidelines-pro-type-member-init)
-            unrolled_for<size>([&matrix, &multiplier, pivot]<Idx r> {
-                std::get<r>(multiplier) = r > pivot ? matrix(r, pivot) : Scalar{};
-            });
+            for (Idx const r : IdxRange{size}) {
+                multiplier[r] = r > pivot ? matrix(r, pivot) : Scalar{};
+            }
             for (Idx const c : IdxRange{pivot + 1, size}) {
                 Scalar const u = matrix(pivot, c);
-                unrolled_for<size>([&matrix, &multiplier, c, u]<Idx r> {
-                    matrix(r, c) -= three_phase_tensor::multiply(std::get<r>(multiplier), u);
-                });
+                for (Idx const r : IdxRange{size}) {
+                    matrix(r, c) -= three_phase_tensor::multiply(multiplier[r], u);
+                }
             }
         }
 
@@ -303,16 +303,16 @@ template <rk2_tensor Matrix> class DenseLUFactor {
                 for (Idx const previous_step : IdxRange{step}) {
                     Idx const k = forward ? previous_step : size - 1 - previous_step;
                     Scalar const factor_value = lu_matrix(k, c);
-                    unrolled_for<rows>([&rhs, &x, k, factor_value]<Idx r> {
-                        std::get<r>(x) -= three_phase_tensor::multiply(rhs(r, k), factor_value);
-                    });
+                    for (Idx const r : IdxRange{rows}) {
+                        x[r] -= three_phase_tensor::multiply(rhs(r, k), factor_value);
+                    }
                 }
                 if constexpr (factor == TriangularFactor::upper) {
                     // multiply by the reciprocal: no division (and its range check) per coefficient
                     Scalar const inverse_diagonal = three_phase_tensor::divide(Scalar{1.0}, lu_matrix(c, c));
-                    unrolled_for<rows>([&x, inverse_diagonal]<Idx r> {
-                        std::get<r>(x) = three_phase_tensor::multiply(std::get<r>(x), inverse_diagonal);
-                    });
+                    for (Idx const r : IdxRange{rows}) {
+                        x[r] = three_phase_tensor::multiply(x[r], inverse_diagonal);
+                    }
                 }
                 detail::store_column(rhs, c, x);
             }
@@ -347,21 +347,20 @@ template <rk2_tensor Matrix> class DenseLUFactor {
     // A running maximum per row (fixed size, independent rows), then a reduction over the rows: the first column
     // that has the maximum wins, then the first row.
     static Biggest find_biggest(Matrix const& matrix, Idx pivot) {
-        // static: read in the lambda below without a capture (MSVC)
-        static constexpr double skip = std::numeric_limits<double>::infinity(); // rows above the pivot: never bigger
+        constexpr double skip = std::numeric_limits<double>::infinity(); // rows above the pivot: never bigger
         std::array<double, size> row_score; // NOLINT(cppcoreguidelines-pro-type-member-init)
         std::array<Idx, size> row_col;      // NOLINT(cppcoreguidelines-pro-type-member-init)
-        unrolled_for<size>([&matrix, &row_score, &row_col, pivot]<Idx r> {
-            std::get<r>(row_score) = r >= pivot ? abs2(matrix(r, pivot)) : skip;
-            std::get<r>(row_col) = pivot;
-        });
+        for (Idx const r : IdxRange{size}) {
+            row_score[r] = r >= pivot ? abs2(matrix(r, pivot)) : skip;
+            row_col[r] = pivot;
+        }
         for (Idx const c : IdxRange{pivot + 1, size}) {
-            unrolled_for<size>([&matrix, &row_score, &row_col, c]<Idx r> {
+            for (Idx const r : IdxRange{size}) {
                 double const score = abs2(matrix(r, c));
-                bool const is_bigger = score > std::get<r>(row_score);
-                std::get<r>(row_score) = is_bigger ? score : std::get<r>(row_score);
-                std::get<r>(row_col) = is_bigger ? c : std::get<r>(row_col);
-            });
+                bool const is_bigger = score > row_score[r];
+                row_score[r] = is_bigger ? score : row_score[r];
+                row_col[r] = is_bigger ? c : row_col[r];
+            }
         }
         Biggest biggest{.row = pivot, .col = row_col[pivot], .score = row_score[pivot]};
         for (Idx const r : IdxRange{pivot + 1, size}) {
