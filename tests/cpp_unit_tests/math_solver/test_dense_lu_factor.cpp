@@ -263,6 +263,24 @@ TEST_CASE("Dense LU factor - right upper solve where the reciprocal overflows") 
     SUBCASE("Real: the reciprocal of a subnormal diagonal overflows") {
         CHECK(solve(1e-310, 1e-300) == doctest::Approx(1e10).epsilon(1e-12));
     }
+    SUBCASE("Complex: a middle column overflows, a later column depends on it") {
+        // U = [[1, 0, 2], [0, diagonal, 1e-300], [0, 0, 1]], rhs = [3, numerator, 0]:
+        // x = [3, numerator / diagonal, -2 * 3 - 1e-300 * numerator / diagonal]
+        using LUFactor = DenseLUFactor<Array<DoubleComplex, 3, 3>>;
+        Array<DoubleComplex, 3, 3> lu_matrix = Array<DoubleComplex, 3, 3>::Identity();
+        lu_matrix(1, 1) = DoubleComplex{1e-154, 5e-155};
+        lu_matrix(0, 2) = 2.0;
+        lu_matrix(1, 2) = 1e-300;
+        Array<DoubleComplex, 1, 3> rhs = Array<DoubleComplex, 1, 3>::Zero();
+        rhs(0, 0) = 3.0;
+        rhs(0, 1) = DoubleComplex{8.5e153, 2.55e154};
+        LUFactor::triangular_solve_inplace<TriangularSolveSide::right, TriangularFactor::upper>(lu_matrix, rhs);
+        CHECK(rhs(0, 0) == DoubleComplex{3.0});
+        CHECK(rhs(0, 1).real() == doctest::Approx(1.7e308).epsilon(1e-12));
+        CHECK(rhs(0, 1).imag() == doctest::Approx(1.7e308).epsilon(1e-12));
+        CHECK(rhs(0, 2).real() == doctest::Approx(-1.7e8 - 6.0).epsilon(1e-12));
+        CHECK(rhs(0, 2).imag() == doctest::Approx(-1.7e8).epsilon(1e-12));
+    }
 }
 
 TEST_CASE_TEMPLATE("Dense LU factor - random blocks", T, double, DoubleComplex) {
