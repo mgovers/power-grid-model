@@ -15,6 +15,7 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <complex>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -64,6 +65,16 @@ template <class A> constexpr Column<A> load_column(A const& a, Idx c) {
 }
 template <class A> constexpr void store_column(A& a, Idx c, Column<A> const& column) {
     unrolled_for<A::RowsAtCompileTime>([&a, &column, c]<Idx r> { a(r, c) = std::get<r>(column); });
+}
+// Branch-free (no short-circuit) and vectorisable: NaN compares false.
+template <class Scalar, std::size_t rows> constexpr bool all_finite(std::array<Scalar, rows> const& column) {
+    constexpr double max = std::numeric_limits<double>::max();
+    bool result = true;
+    for (Scalar const& value : column) {
+        result &= std::abs(std::real(value)) <= max;
+        result &= std::abs(std::imag(value)) <= max;
+    }
+    return result;
 }
 } // namespace detail
 
@@ -308,11 +319,20 @@ template <rk2_tensor Matrix> class DenseLUFactor {
                     });
                 }
                 if constexpr (factor == TriangularFactor::upper) {
-                    // multiply by the reciprocal: no division (and its range check) per coefficient
-                    Scalar const inverse_diagonal = three_phase_tensor::divide(Scalar{1.0}, lu_matrix(c, c));
-                    unrolled_for<rows>([&x, inverse_diagonal]<Idx r> {
-                        std::get<r>(x) = three_phase_tensor::multiply(std::get<r>(x), inverse_diagonal);
+                    // multiply by the reciprocal: no division per coefficient. That can overflow where the quotient
+                    // does not (tiny diagonal, quotient near the double range): then divide, as operator/ does.
+                    Scalar const diagonal = lu_matrix(c, c);
+                    Scalar const inverse_diagonal = three_phase_tensor::divide(Scalar{1.0}, diagonal);
+                    auto quotient = x;
+                    unrolled_for<rows>([&quotient, inverse_diagonal]<Idx r> {
+                        std::get<r>(quotient) = three_phase_tensor::multiply(std::get<r>(quotient), inverse_diagonal);
                     });
+                    if (!detail::all_finite(quotient)) [[unlikely]] {
+                        unrolled_for<rows>([&quotient, &x, diagonal]<Idx r> {
+                            std::get<r>(quotient) = three_phase_tensor::divide(std::get<r>(x), diagonal);
+                        });
+                    }
+                    x = quotient;
                 }
                 detail::store_column(rhs, c, x);
             }
