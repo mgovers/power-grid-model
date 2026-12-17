@@ -15,7 +15,6 @@
 #include <array>
 #include <cassert>
 #include <cmath>
-#include <complex>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -65,16 +64,6 @@ template <class A> constexpr Column<A> load_column(A const& a, Idx c) {
 }
 template <class A> constexpr void store_column(A& a, Idx c, Column<A> const& column) {
     unrolled_for<A::RowsAtCompileTime>([&a, &column, c]<Idx r> { a(r, c) = std::get<r>(column); });
-}
-// One sum and one test: the sum is finite only if every coefficient is (inf + x is inf, inf - inf is NaN).
-// A finite column whose sum overflows is reported as not finite: callers take their slow, exact path.
-template <class Scalar, std::size_t rows> constexpr bool all_finite(std::array<Scalar, rows> const& column) {
-    constexpr double max = std::numeric_limits<double>::max();
-    Scalar sum{};
-    unrolled_for<static_cast<Idx>(rows)>([&column, &sum]<Idx r> { sum += std::get<r>(column); });
-    bool finite = std::abs(std::real(sum)) <= max; // NaN compares false
-    finite &= std::abs(std::imag(sum)) <= max;     // no short-circuit
-    return finite;
 }
 } // namespace detail
 
@@ -308,8 +297,7 @@ template <rk2_tensor Matrix> class DenseLUFactor {
             static_assert(R::ColsAtCompileTime == size);
             constexpr Idx rows = R::RowsAtCompileTime;
             static constexpr bool forward = factor == TriangularFactor::upper;
-            Idx step = 0;
-            for (; step != size; ++step) {
+            for (Idx const step : IdxRange{size}) {
                 Idx const c = forward ? step : size - 1 - step;
                 auto x = detail::load_column(rhs, c);
                 for (Idx const previous_step : IdxRange{step}) {
@@ -320,36 +308,18 @@ template <rk2_tensor Matrix> class DenseLUFactor {
                     });
                 }
                 if constexpr (factor == TriangularFactor::upper) {
-                    // multiply by the reciprocal: no division per coefficient. That can overflow where the quotient
-                    // does not (tiny diagonal, quotient near the double range): then leave, and solve this column
-                    // and the next ones below by division, as operator/ does; rhs(:, c) is not written yet.
+                    // Multiply by the reciprocal: no division per coefficient. Precondition: a normal diagonal, as
+                    // factorize_block_in_place guarantees (it throws otherwise), so the reciprocal is finite. The
+                    // product then overflows only where the modulus of the quotient is at or within rounding of the
+                    // double range (complex: also if its parts are finite). Not supported: the factorization squares
+                    // moduli (pivot search), so values are meant to stay far below that.
+                    assert(is_normal(lu_matrix(c, c)));
                     Scalar const inverse_diagonal = three_phase_tensor::divide(Scalar{1.0}, lu_matrix(c, c));
                     unrolled_for<rows>([&x, inverse_diagonal]<Idx r> {
                         std::get<r>(x) = three_phase_tensor::multiply(std::get<r>(x), inverse_diagonal);
                     });
-                    if (!detail::all_finite(x)) [[unlikely]] {
-                        break;
-                    }
                 }
                 detail::store_column(rhs, c, x);
-            }
-            if constexpr (factor == TriangularFactor::upper) {
-                // Rare. The same steps as above, by division. Out of the hot loop: a branch to this code there costs
-                // registers and unrolling.
-                for (Idx const c : IdxRange{step, size}) { // forward: column c is step c
-                    auto x = detail::load_column(rhs, c);
-                    for (Idx const k : IdxRange{c}) {
-                        Scalar const factor_value = lu_matrix(k, c);
-                        unrolled_for<rows>([&rhs, &x, k, factor_value]<Idx r> {
-                            std::get<r>(x) -= three_phase_tensor::multiply(rhs(r, k), factor_value);
-                        });
-                    }
-                    Scalar const diagonal = lu_matrix(c, c);
-                    unrolled_for<rows>([&x, diagonal]<Idx r> {
-                        std::get<r>(x) = three_phase_tensor::divide(std::get<r>(x), diagonal);
-                    });
-                    detail::store_column(rhs, c, x);
-                }
             }
         }
     }

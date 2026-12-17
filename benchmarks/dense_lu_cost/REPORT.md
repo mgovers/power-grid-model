@@ -199,3 +199,39 @@ python3 codegen_facts.py build/codegen_*.s                                      
 
 `results/main.txt` (A B C D M0, 15 rounds), `results/confirm.txt` (A B M0 P, 9 rounds) and `results/instructions.txt`
 hold the raw data of this report.
+
+## Addendum: assert-only (Q, branch `pgm/experiment/no-eigen-wip-assert`)
+
+Q is the parent's multiply-by-reciprocal plus `assert(is_normal(lu_matrix(c, c)))`, with no check and no fallback.
+With `NDEBUG` its binaries are byte-identical to A, so its cost is A's. Change against P (9 rounds,
+`results/assert.txt`; this VM ran about 15 % slower than for the tables above, so compare ratios only):
+
+| block | sparse gcc | sparse clang | right-upper gcc | right-upper clang |
+|---|---|---|---|---|
+| real2 | -3.5% | -4.5% | -21.9% | +244.6% (A's store-forwarding stall) |
+| real4 | +4.6% | -1.3% | -24.3% | -40.2% |
+| real6 | -7.8% | -3.9% | -21.7% | -19.4% |
+| real12 | -7.5% | -2.0% | -21.6% | -18.1% |
+| complex2 | -2.2% | -1.9% | -20.1% | -13.2% |
+| complex3 | -4.8% | -1.3% | -19.2% | -12.0% |
+| complex6 | -2.8% | -2.2% | -8.8% | -10.6% |
+
+**The precondition holds.** Every diagonal of U that reaches the right-upper solve is normal:
+- The only production caller is `sparse_lu_solver.hpp:269`. It uses the pivot block that `factorize_block_in_place`
+  factorised just above (line 181), and nothing changes that block in between.
+- The final check in `factorize_block_in_place` runs on every path. It throws unless every diagonal `is_normal`:
+  with and without pivot perturbation (perturbation only changes the relative threshold to 0), and also after the
+  early `break` for a singular block, which leaves zero diagonals.
+- `is_normal` of a complex value requires each non-zero part to be normal. So max(|Re d|, |Im d|) ≥ DBL_MIN, and
+  `divide(1, d)` is finite.
+- So cases 1 and 3 are covered: the reciprocal cannot overflow, and the product overflows only where the real
+  quotient is within rounding of DBL_MAX.
+
+**Case 2, Copilot's complex case, is not excluded.** d = 1e-154 + 5e-155i is normal. It fails safe, though: through
+`SparseLUSolver::prefactorize`, the inf in L_k,p reaches the diagonal block A_k,k. The pattern is structurally
+symmetric, so U_p,k exists, and inf times anything is not finite. The factorization of that block then throws
+`SparseMatrixError`. I tried a 2-bus complex 2×2-block matrix with tiny A00 and A10 = 8.5e153 + 2.55e154i:
+- Q and A throw `SparseMatrixError`.
+- P also throws if A01 has the same magnitude.
+- P only succeeds if A01 is tiny (1e-200). Then L10 has modulus 2.4e308, and a later solve with it is likely to
+  overflow anyway.
