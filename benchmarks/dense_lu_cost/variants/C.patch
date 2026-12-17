@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: Contributors to the Power Grid Model project <powergridmodel@lfenergy.org>
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# Variant C of the report: patch <dense_lu_factor.hpp of 859ea1e> <this file>
+#
+--- B/dense_lu_factor.hpp
++++ C/dense_lu_factor.hpp
+@@ -66,15 +66,13 @@
+ template <class A> constexpr void store_column(A& a, Idx c, Column<A> const& column) {
+     unrolled_for<A::RowsAtCompileTime>([&a, &column, c]<Idx r> { a(r, c) = std::get<r>(column); });
+ }
+-// Branch-free (no short-circuit) and vectorisable: NaN compares false.
++// One sum and one test per column: the sum is finite only if every coefficient is (inf + x is inf, inf - inf is NaN).
++// A finite column whose sum overflows takes the slow path, which is correct as well.
+ template <class Scalar, std::size_t rows> constexpr bool all_finite(std::array<Scalar, rows> const& column) {
+     constexpr double max = std::numeric_limits<double>::max();
+-    bool result = true;
+-    for (Scalar const& value : column) {
+-        result &= std::abs(std::real(value)) <= max;
+-        result &= std::abs(std::imag(value)) <= max;
+-    }
+-    return result;
++    Scalar sum{};
++    unrolled_for<static_cast<Idx>(rows)>([&column, &sum]<Idx r> { sum += std::get<r>(column); });
++    return (std::abs(std::real(sum)) <= max) & (std::abs(std::imag(sum)) <= max);
+ }
+ } // namespace detail
+ 

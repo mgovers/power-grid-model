@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: Contributors to the Power Grid Model project <powergridmodel@lfenergy.org>
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# Variant D of the report: patch <dense_lu_factor.hpp of 859ea1e> <this file>
+#
+--- B/dense_lu_factor.hpp
++++ D/dense_lu_factor.hpp
+@@ -323,16 +323,15 @@
+                     // does not (tiny diagonal, quotient near the double range): then divide, as operator/ does.
+                     Scalar const diagonal = lu_matrix(c, c);
+                     Scalar const inverse_diagonal = three_phase_tensor::divide(Scalar{1.0}, diagonal);
+-                    auto quotient = x;
+-                    unrolled_for<rows>([&quotient, inverse_diagonal]<Idx r> {
+-                        std::get<r>(quotient) = three_phase_tensor::multiply(std::get<r>(quotient), inverse_diagonal);
+-                    });
+-                    if (!detail::all_finite(quotient)) [[unlikely]] {
+-                        unrolled_for<rows>([&quotient, &x, diagonal]<Idx r> {
+-                            std::get<r>(quotient) = three_phase_tensor::divide(std::get<r>(x), diagonal);
++                    if (detail::all_finite(std::array{inverse_diagonal})) [[likely]] {
++                        unrolled_for<rows>([&x, inverse_diagonal]<Idx r> {
++                            std::get<r>(x) = three_phase_tensor::multiply(std::get<r>(x), inverse_diagonal);
++                        });
++                    } else {
++                        unrolled_for<rows>([&x, diagonal]<Idx r> {
++                            std::get<r>(x) = three_phase_tensor::divide(std::get<r>(x), diagonal);
+                         });
+                     }
+-                    x = quotient;
+                 }
+                 detail::store_column(rhs, c, x);
+             }
