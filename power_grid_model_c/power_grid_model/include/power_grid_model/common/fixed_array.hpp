@@ -43,14 +43,17 @@ struct multiplies {
     template <class A, class B> constexpr auto operator()(A const& a, B const& b) const { return multiply(a, b); }
 };
 
-// Complex quotient scaled by s = max(|re|, |im|) of the divisor. Falls back to std::complex division if that
-// overflows (s < ~5.6e-308, huge operands) or the inputs are not finite.
+// Complex quotient with both operands scaled by 1 / s, s = max(|re|, |im|) of the divisor, so that no intermediate
+// product or sum overflows for huge operands. Falls back to std::complex division if 1 / s overflows (s < ~5.6e-308)
+// or the inputs are not finite.
 constexpr DoubleComplex divide(DoubleComplex const& x, DoubleComplex const& y) {
     double const inv_scale = 1.0 / std::max(std::abs(y.real()), std::abs(y.imag()));
-    double const c = y.real() * inv_scale;
-    double const d = y.imag() * inv_scale;
-    double const factor = inv_scale / ((c * c) + (d * d));
-    DoubleComplex const result{((x.real() * c) + (x.imag() * d)) * factor, ((x.imag() * c) - (x.real() * d)) * factor};
+    double const yr = y.real() * inv_scale;
+    double const yi = y.imag() * inv_scale;
+    double const inv_norm = 1.0 / ((yr * yr) + (yi * yi));
+    double const xr = x.real() * inv_scale;
+    double const xi = x.imag() * inv_scale;
+    DoubleComplex const result{((xr * yr) + (xi * yi)) * inv_norm, ((xi * yr) - (xr * yi)) * inv_norm};
     // false for inf and NaN
     constexpr double max = std::numeric_limits<double>::max();
     if (std::abs(result.real()) <= max && std::abs(result.imag()) <= max) [[likely]] {
