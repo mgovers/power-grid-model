@@ -320,9 +320,10 @@ template <rk2_tensor Matrix> class DenseLUFactor {
                 }
                 if constexpr (factor == TriangularFactor::upper) {
                     // multiply by the reciprocal: no division per coefficient. That can overflow where the quotient
-                    // does not (tiny diagonal, quotient near the double range): then divide, as operator/ does.
+                    // does not (subnormal diagonal, quotient near the double range): then divide, as operator/ does.
+                    // That check also covers the unchecked reciprocal.
                     Scalar const diagonal = lu_matrix(c, c);
-                    Scalar const inverse_diagonal = three_phase_tensor::divide(Scalar{1.0}, diagonal);
+                    Scalar const inverse_diagonal = three_phase_tensor::divide_unchecked(Scalar{1.0}, diagonal);
                     auto quotient = x;
                     unrolled_for<rows>([&quotient, inverse_diagonal]<Idx r> {
                         std::get<r>(quotient) = three_phase_tensor::multiply(std::get<r>(quotient), inverse_diagonal);
