@@ -36,7 +36,6 @@ TEST_CASE("Test shunt") {
     double const base_y = base_power_3p / 10e3 / 10e3;
     DoubleComplex const y1 = (1.0 + 2.0i) / base_y;
     DoubleComplex const y0 = (3.0 + 4.0i) / base_y;
-    ComplexValue<asymmetric_t> const ua{1.0};
 
     CHECK(shunt.math_model_type() == ComponentType::shunt);
 
