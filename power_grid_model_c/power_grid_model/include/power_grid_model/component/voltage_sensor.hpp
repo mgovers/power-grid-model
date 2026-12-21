@@ -35,11 +35,11 @@ class GenericVoltageSensor : public Sensor {
             assert(u[0] != 0.0 + 0.0i && "Voltage should not be 0.0 + 0.0i V");
             assert(u[1] != 0.0 + 0.0i && "Voltage should not be 0.0 + 0.0i V");
             assert(u[2] != 0.0 + 0.0i && "Voltage should not be 0.0 + 0.0i V");
-            assert(abs(arg(u[0]) - arg(u[1])) > std::numeric_limits<double>::epsilon() &&
+            assert(std::abs(arg(u[0]) - arg(u[1])) > std::numeric_limits<double>::epsilon() &&
                    "Voltage angles should not be equal");
-            assert(abs(arg(u[1]) - arg(u[2])) > std::numeric_limits<double>::epsilon() &&
+            assert(std::abs(arg(u[1]) - arg(u[2])) > std::numeric_limits<double>::epsilon() &&
                    "Voltage angles should not be equal");
-            assert(abs(arg(u[2]) - arg(u[0])) > std::numeric_limits<double>::epsilon() &&
+            assert(std::abs(arg(u[2]) - arg(u[0])) > std::numeric_limits<double>::epsilon() &&
                    "Voltage angles should not be equal");
             return get_asym_output(u);
         }
