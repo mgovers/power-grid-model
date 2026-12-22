@@ -209,8 +209,9 @@ TEST_CASE("Dense LU factor") {
         LUFactor::triangular_solve_inplace<TriangularSolveSide::left, TriangularFactor::upper>(lu_matrix, rhs.col(1));
         Matrix3 expected = original_rhs;
         LUFactor::triangular_solve_inplace<TriangularSolveSide::left, TriangularFactor::upper>(lu_matrix, expected);
-        CHECK(rhs(0, 1) == expected(0, 1));
-        CHECK(rhs(2, 1) == expected(2, 1));
+        // the column view and the full matrix may be contracted to FMA differently (e.g. GCC with x86-64-v3)
+        CHECK(rhs(0, 1) == doctest::Approx(expected(0, 1)).epsilon(1e-12));
+        CHECK(rhs(2, 1) == doctest::Approx(expected(2, 1)).epsilon(1e-12));
         CHECK(rhs(0, 0) == original_rhs(0, 0));
     }
     SUBCASE("Dense inverse") {
