@@ -619,7 +619,10 @@ template <class Tensor, class RHSVector, class XVector> class SparseLUSolver {
                 LUFactor::template triangular_solve_inplace<TriangularSolveSide::left, TriangularFactor::upper>(pivot,
                                                                                                                 x[row]);
             } else {
-                x[row] = x[row] / lu_matrix[diag_lu[row]];
+                // multiply by the reciprocal: the result is written as one value, so that the later reads of x[row] as
+                // x[col] in subtract_dot can be forwarded from the store (a complex quotient is written in two halves)
+                x[row] = three_phase_tensor::multiply(x[row],
+                                                      three_phase_tensor::divide(Tensor{1.0}, lu_matrix[diag_lu[row]]));
             }
         }
         // restore permutation for block matrix
